@@ -104,14 +104,19 @@ public partial class MainWindow
         RefreshKerosenePanel();
         Log($"[Kerosene] {title} (log: {log})");
         Process proc;
-        try { proc = Process.Start(psi)!; }
+        try { proc = Process.Start(psi) ?? throw new InvalidOperationException("Could not start powershell.exe."); }
         catch (Exception ex)
         {
             KeroseneFinished(null);
             LocBox.Show("Could not start the Kerosene script: " + ex.Message, "Kerosene", MessageBoxButton.OK, MessageBoxImage.Error);
             return;
         }
-        ShowKeroseneLog(proc, log, title);
+        try { ShowKeroseneLog(proc, log, title); }
+        catch
+        {
+            proc.Dispose();
+            KeroseneFinished(null);
+        }
     }
 
     private void ShowKeroseneLog(Process proc, string logPath, string title)
@@ -144,27 +149,47 @@ public partial class MainWindow
             catch (IOException) { box.Text = header; }   // the transcript is created a moment after the console starts
         }
 
+        var logClosed = false;
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+        void OnMainClosed(object? s, EventArgs e)
+        {
+            timer.Stop();
+            Closed -= OnMainClosed;
+            proc.Dispose();
+        }
         timer.Tick += (_, _) =>
         {
-            Refresh();
-            if (!proc.HasExited) return;
+            if (!logClosed) Refresh();
+            bool exited;
+            try { exited = proc.HasExited; }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { exited = true; }
+            if (!exited) return;
             timer.Stop();
-            Refresh();
-            box.AppendText($"\r\n[Launcher] The Kerosene window was closed (exit code {SafeKeroseneExitCode(proc)}).\r\n");
-            box.ScrollToEnd();
-            KeroseneFinished(proc);
-            win.Close();
+            Closed -= OnMainClosed;
+            if (!logClosed)
+            {
+                Refresh();
+                box.AppendText($"\r\n[Launcher] The Kerosene window was closed (exit code {SafeKeroseneExitCode(proc)}).\r\n");
+                box.ScrollToEnd();
+            }
+            try { KeroseneFinished(proc); }
+            finally
+            {
+                proc.Dispose();
+                if (!logClosed) win.Close();
+            }
         };
-        win.Closed += (_, _) => timer.Stop();
+        win.Closed += (_, _) => logClosed = true;
         Refresh();
-        timer.Start();
         win.Show();
+        Closed += OnMainClosed;
+        timer.Start();
     }
 
     private static string SafeKeroseneExitCode(Process p)
     {
-        try { return p.ExitCode.ToString(); } catch (InvalidOperationException) { return "unknown"; }
+        try { return p.ExitCode.ToString(); }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { return "unknown"; }
     }
 
     private void KeroseneFinished(Process? proc)

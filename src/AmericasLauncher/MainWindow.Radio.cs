@@ -436,14 +436,19 @@ public partial class MainWindow
         RefreshRadioPanel();
         Log($"[Radio] {title} (log: {log})");
         Process proc;
-        try { proc = Process.Start(psi)!; }
+        try { proc = Process.Start(psi) ?? throw new InvalidOperationException("Could not start powershell.exe."); }
         catch (Exception ex)
         {
             RadioFinished(null);
             LocBox.Show("Could not start the Vice Mod + Custom Radio installer: " + ex.Message, "Vice Mod + Custom Radio", MessageBoxButton.OK, MessageBoxImage.Error);
             return;
         }
-        ShowRadioLog(proc, log, title);
+        try { ShowRadioLog(proc, log, title); }
+        catch
+        {
+            proc.Dispose();
+            RadioFinished(null);
+        }
     }
 
     private void ShowRadioLog(Process proc, string logPath, string title)
@@ -476,24 +481,44 @@ public partial class MainWindow
             catch (IOException) { box.Text = header; }   // the transcript is created a moment after the console starts
         }
 
+        var logClosed = false;
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+        void OnMainClosed(object? s, EventArgs e)
+        {
+            timer.Stop();
+            Closed -= OnMainClosed;
+            proc.Dispose();
+        }
         timer.Tick += (_, _) =>
         {
-            Refresh();
-            if (!proc.HasExited) return;
+            if (!logClosed) Refresh();
+            bool exited;
+            try { exited = proc.HasExited; }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { exited = true; }
+            if (!exited) return;
             timer.Stop();
-            Refresh();
-            var code = "unknown";
-            try { code = proc.ExitCode.ToString(); } catch (InvalidOperationException) { }
-            box.AppendText($"\r\n[Launcher] The Vice Mod + Custom Radio window was closed (exit code {code}).\r\n");
-            box.ScrollToEnd();
-            RadioFinished(proc);
-            win.Close();
+            Closed -= OnMainClosed;
+            if (!logClosed)
+            {
+                Refresh();
+                var code = "unknown";
+                try { code = proc.ExitCode.ToString(); }
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+                box.AppendText($"\r\n[Launcher] The Vice Mod + Custom Radio window was closed (exit code {code}).\r\n");
+                box.ScrollToEnd();
+            }
+            try { RadioFinished(proc); }
+            finally
+            {
+                proc.Dispose();
+                if (!logClosed) win.Close();
+            }
         };
-        win.Closed += (_, _) => timer.Stop();
+        win.Closed += (_, _) => logClosed = true;
         Refresh();
-        timer.Start();
         win.Show();
+        Closed += OnMainClosed;
+        timer.Start();
     }
 
     private void RadioFinished(Process? proc)

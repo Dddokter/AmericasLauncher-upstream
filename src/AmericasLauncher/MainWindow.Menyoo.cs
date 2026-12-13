@@ -187,14 +187,19 @@ public partial class MainWindow
         RefreshMenyooPanel();
         Log($"[Menyoo] {title} (log: {log})");
         Process proc;
-        try { proc = Process.Start(psi)!; }
+        try { proc = Process.Start(psi) ?? throw new InvalidOperationException("Could not start powershell.exe."); }
         catch (Exception ex)
         {
             MenyooFinished(null);
             LocBox.Show("Could not start the Menyoo installer: " + ex.Message, "Menyoo DX12", MessageBoxButton.OK, MessageBoxImage.Error);
             return;
         }
-        ShowMenyooLog(proc, log, title);
+        try { ShowMenyooLog(proc, log, title); }
+        catch
+        {
+            proc.Dispose();
+            MenyooFinished(null);
+        }
     }
 
     private void ShowMenyooLog(Process proc, string logPath, string title)
@@ -227,27 +232,47 @@ public partial class MainWindow
             catch (IOException) { box.Text = header; }   // the transcript is created a moment after the console starts
         }
 
+        var logClosed = false;
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+        void OnMainClosed(object? s, EventArgs e)
+        {
+            timer.Stop();
+            Closed -= OnMainClosed;
+            proc.Dispose();
+        }
         timer.Tick += (_, _) =>
         {
-            Refresh();
-            if (!proc.HasExited) return;
+            if (!logClosed) Refresh();
+            bool exited;
+            try { exited = proc.HasExited; }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { exited = true; }
+            if (!exited) return;
             timer.Stop();
-            Refresh();
-            box.AppendText($"\r\n[Launcher] The Menyoo window was closed (exit code {SafeExitCode(proc)}).\r\n");
-            box.ScrollToEnd();
-            MenyooFinished(proc);
-            win.Close();
+            Closed -= OnMainClosed;
+            if (!logClosed)
+            {
+                Refresh();
+                box.AppendText($"\r\n[Launcher] The Menyoo window was closed (exit code {SafeExitCode(proc)}).\r\n");
+                box.ScrollToEnd();
+            }
+            try { MenyooFinished(proc); }
+            finally
+            {
+                proc.Dispose();
+                if (!logClosed) win.Close();
+            }
         };
-        win.Closed += (_, _) => timer.Stop();
+        win.Closed += (_, _) => logClosed = true;
         Refresh();
-        timer.Start();
         win.Show();
+        Closed += OnMainClosed;
+        timer.Start();
     }
 
     private static string SafeExitCode(Process p)
     {
-        try { return p.ExitCode.ToString(); } catch (InvalidOperationException) { return "unknown"; }
+        try { return p.ExitCode.ToString(); }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { return "unknown"; }
     }
 
     private void MenyooFinished(Process? proc)

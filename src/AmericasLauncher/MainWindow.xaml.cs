@@ -2188,7 +2188,7 @@ public partial class MainWindow : Window
         || _nvidiaBusy || _nvidiaRunning
         || _cnfBusy || _cnfRunning
         || _reviBusy || _reviRunning
-        || _mxBusy || _mxRunning || _menyooBusy || _vodkaMoving
+        || _mxBusy || _mxRunning || _menyooBusy || _keroseneBusy || _achBusy || _radioBusy || _trueKeysBusy || _vodkaMoving
         || _storageDeleting || _runtimeDownloads > 0
         || _foxBusy || _wsBusy || _mfgBusy || _autoSaveBusy;
 
